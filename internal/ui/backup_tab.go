@@ -1,14 +1,19 @@
 package ui
 
 import (
+	"AndroidSafeLocal/internal/adb"
 	"AndroidSafeLocal/internal/filter"
 	"AndroidSafeLocal/internal/i18n"
 	"AndroidSafeLocal/internal/profiles"
+	"context"
+	"errors"
 	"fmt"
-	"io"
+	"image/color"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/data/binding"
 	"fyne.io/fyne/v2/dialog"
@@ -17,26 +22,22 @@ import (
 )
 
 type backupTabWidgets struct {
-	content             fyne.CanvasObject
-	sourceEntry         *widget.Entry
-	destEntry           *widget.Entry
-	workersSlider       *widget.Slider
-	workersLabel        *widget.Label
-	includeDocsCheck    *widget.Check
-	verifyCheck         *widget.Check
-	killADBCheck        *widget.Check
-	dateFilterEntry     *widget.Entry
-	excludePresetChecks *widget.CheckGroup
-	excludeCustomEntry  *widget.Entry
-	presetLabelToID     map[string]string
-	presetIDToLabel     map[string]string
+	content            fyne.CanvasObject
+	sourceEntry        *widget.Entry
+	destEntry          *widget.Entry
+	includeDocsCheck   *widget.Check
+	verifyCheck        *widget.Check
+	dateFilterEntry    *widget.Entry
+	presetChecks       map[string]*widget.Check
+	excludeCustomEntry *widget.Entry
+	profileSelect      *widget.Select
 
 	scanBtn             *widget.Button
 	previewBtn          *widget.Button
 	backupBtn           *widget.Button
-	statsNewLabel       *widget.Label
-	statsSkipLabel      *widget.Label
-	statsMBLabel        *widget.Label
+	statsNewText        *canvas.Text
+	statsSkipText       *canvas.Text
+	statsMBText         *canvas.Text
 	postOpRow           *fyne.Container
 	postOpOpenFolderBtn *widget.Button
 	postOpOpenGallBtn   *widget.Button
@@ -62,7 +63,9 @@ func buildBackupTab(
 	openInBrowserCheck *widget.Check,
 	profStore *profiles.Store,
 	logAppend func(string),
-	statusBarWorkers *widget.Label,
+	getClient func() *adb.Client,
+	getWorkers func() int,
+	setWorkers func(int),
 	onScan func(),
 	onPreview func(),
 	onBackup func(),
@@ -71,8 +74,7 @@ func buildBackupTab(
 ) *backupTabWidgets {
 	prefs := a.Preferences()
 	bt := &backupTabWidgets{
-		presetLabelToID: make(map[string]string, len(filter.ExcludePresets)),
-		presetIDToLabel: make(map[string]string, len(filter.ExcludePresets)),
+		presetChecks: make(map[string]*widget.Check, len(filter.ExcludePresets)),
 	}
 
 	bt.sourceEntry = widget.NewEntry()
@@ -98,27 +100,83 @@ func buildBackupTab(
 		"/storage/emulated/0/Downloads",
 		"/storage/sdcard1",
 		"/storage/sdcard1/DCIM",
-	}, func(s string) {
-		if s != "" {
-			bt.sourceEntry.SetText(s)
+	}, nil)
+	sourceSelect.PlaceHolder = t.QuickSelect
+
+	appendSource := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		existing := filter.SplitSources(bt.sourceEntry.Text)
+		for _, ex := range existing {
+			if ex == p {
+				return
+			}
+		}
+		existing = append(existing, p)
+		bt.sourceEntry.SetText(strings.Join(existing, ", "))
+	}
+
+	addSourceBtn := widget.NewButtonWithIcon(t.AddFolder, theme.ContentAddIcon(), func() {
+		if sourceSelect.Selected != "" {
+			appendSource(sourceSelect.Selected)
 		}
 	})
-	sourceSelect.PlaceHolder = t.QuickSelect
+
+	deviceFoldersBtn := widget.NewButtonWithIcon(t.BrowseDevice, theme.FolderOpenIcon(), func() {
+		c := getClient()
+		if c == nil {
+			dialog.ShowError(errors.New(t.ADBNotInitialized), w)
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			dirs, err := c.ListDirsContext(ctx, "/sdcard")
+			fyne.Do(func() {
+				if err != nil {
+					dialog.ShowError(err, w)
+					return
+				}
+				if len(dirs) == 0 {
+					dialog.ShowInformation(t.SelectDeviceFolders, t.NoDeviceFolders, w)
+					return
+				}
+				cg := widget.NewCheckGroup(dirs, nil)
+				current := filter.SplitSources(bt.sourceEntry.Text)
+				currentSet := make(map[string]bool, len(current))
+				for _, s := range current {
+					currentSet[s] = true
+				}
+				var preselected []string
+				for _, d := range dirs {
+					if currentSet[d] {
+						preselected = append(preselected, d)
+					}
+				}
+				cg.Selected = preselected
+
+				d := dialog.NewCustomConfirm(
+					t.SelectDeviceFolders, t.Apply, t.Cancel,
+					container.NewVScroll(cg),
+					func(ok bool) {
+						if !ok {
+							return
+						}
+						if len(cg.Selected) > 0 {
+							bt.sourceEntry.SetText(strings.Join(cg.Selected, ", "))
+						}
+					}, w,
+				)
+				d.Resize(fyne.NewSize(460, 420))
+				d.Show()
+			})
+		}()
+	})
 
 	bt.destEntry = widget.NewEntryWithData(destBinding)
 	destRow := newFolderBrowseRow(bt.destEntry, destBinding, t.BrowseFolder, w)
-
-	workersVal := prefs.IntWithFallback("workers", 5)
-	bt.workersLabel = widget.NewLabel(fmt.Sprintf(t.StatusWorkers, workersVal))
-	bt.workersSlider = widget.NewSlider(1, 10)
-	bt.workersSlider.Step = 1
-	bt.workersSlider.SetValue(float64(workersVal))
-	bt.workersSlider.OnChanged = func(v float64) {
-		n := int(v)
-		bt.workersLabel.SetText(fmt.Sprintf(t.StatusWorkers, n))
-		statusBarWorkers.SetText(fmt.Sprintf(t.StatusWorkers, n))
-	}
-	statusBarWorkers.SetText(fmt.Sprintf(t.StatusWorkers, workersVal))
 
 	bt.includeDocsCheck = widget.NewCheck(t.IncludeDocs, nil)
 	bt.includeDocsCheck.SetChecked(prefs.BoolWithFallback("includeDocs", false))
@@ -126,90 +184,67 @@ func buildBackupTab(
 	bt.verifyCheck = widget.NewCheck(t.VerifyFiles, nil)
 	bt.verifyCheck.SetChecked(prefs.BoolWithFallback("verifyFiles", false))
 
-	bt.killADBCheck = widget.NewCheck(t.KillADBOnExit, func(checked bool) {
-		prefs.SetBool("killADBOnExit", checked)
-	})
-	bt.killADBCheck.SetChecked(prefs.BoolWithFallback("killADBOnExit", false))
-
 	bt.dateFilterEntry = widget.NewEntry()
 	bt.dateFilterEntry.SetPlaceHolder(t.DateFilterHint)
 	bt.dateFilterEntry.SetText(prefs.StringWithFallback("dateFilter", ""))
 
-	presetLabels := make([]string, len(filter.ExcludePresets))
-	for i, p := range filter.ExcludePresets {
-		lbl := i18n.PresetLabel(t, p.ID)
-		presetLabels[i] = lbl
-		bt.presetLabelToID[lbl] = p.ID
-		bt.presetIDToLabel[p.ID] = lbl
-	}
-	bt.excludePresetChecks = widget.NewCheckGroup(presetLabels, nil)
-	bt.excludePresetChecks.Horizontal = false
+	// Exclusion presets in a compact 2-column grid
+	savedSet := make(map[string]bool)
 	if saved := prefs.StringWithFallback("excludePresetsSel", ""); saved != "" {
-		ids := filter.NormalizePresetIDs(strings.Split(saved, "|"))
-		var selectedLabels []string
-		for _, id := range ids {
-			if lbl, ok := bt.presetIDToLabel[id]; ok {
-				selectedLabels = append(selectedLabels, lbl)
-			}
+		for _, id := range filter.NormalizePresetIDs(strings.Split(saved, "|")) {
+			savedSet[id] = true
 		}
-		bt.excludePresetChecks.Selected = selectedLabels
+	}
+	presetGrid := container.NewGridWithColumns(2)
+	for _, p := range filter.ExcludePresets {
+		chk := widget.NewCheck(i18n.PresetLabel(t, p.ID), nil)
+		chk.SetChecked(savedSet[p.ID])
+		bt.presetChecks[p.ID] = chk
+		presetGrid.Add(chk)
 	}
 
 	bt.excludeCustomEntry = widget.NewEntry()
 	bt.excludeCustomEntry.SetPlaceHolder(t.ExcludePlaceholder)
 	bt.excludeCustomEntry.SetText(prefs.StringWithFallback("excludeCustom", ""))
 
-	// Language selector
-	currentLangSel := "English"
-	if i18n.GetLanguage() == i18n.Spanish {
-		currentLangSel = "Español"
-	}
-	langSelect := widget.NewSelect([]string{"English", "Español"}, func(selected string) {
-		if selected == currentLangSel {
-			return
-		}
-		currentLangSel = selected
-		newLang := i18n.English
-		if selected == "Español" {
-			newLang = i18n.Spanish
-		}
-		prefs.SetString("language", string(newLang))
-		dialog.ShowInformation(t.Language,
-			"Please restart the application to apply the new language.\n"+
-				"Por favor, reinicia la aplicación para aplicar el nuevo idioma.", w)
-	})
-	langSelect.SetSelected(currentLangSel)
+	exclAccordion := widget.NewAccordion(
+		widget.NewAccordionItem(t.ExcludeLabel, container.NewVBox(
+			widget.NewLabelWithStyle(t.ExcludePresets, fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
+			presetGrid,
+			widget.NewLabelWithStyle(t.ExcludeCustom, fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
+			bt.excludeCustomEntry,
+		)),
+	)
 
-	// Profiles UI
-	profileSelect := widget.NewSelect(profStore.Names(), nil)
-	profileSelect.PlaceHolder = t.ProfileLabel
-	if len(profileSelect.Options) > 0 {
-		profileSelect.SetSelected(profileSelect.Options[0])
+	// Profiles quick bar
+	bt.profileSelect = widget.NewSelect(profStore.Names(), nil)
+	bt.profileSelect.PlaceHolder = t.ProfileLabel
+	if len(bt.profileSelect.Options) > 0 {
+		bt.profileSelect.SetSelected(bt.profileSelect.Options[0])
 	}
 
 	applyProfile := func(p profiles.Profile) {
 		bt.sourceEntry.SetText(p.Src)
 		_ = destBinding.Set(p.Dst)
-		if p.Workers > 0 {
-			bt.workersSlider.SetValue(float64(p.Workers))
+		if p.Workers > 0 && setWorkers != nil {
+			setWorkers(p.Workers)
 		}
 		bt.includeDocsCheck.SetChecked(p.Docs)
 		bt.verifyCheck.SetChecked(p.VerifyFiles)
 		openInBrowserCheck.SetChecked(p.OpenInBrowser)
 		bt.dateFilterEntry.SetText(p.DateFilter)
 
-		var labels []string
+		selectedIDs := make(map[string]bool)
 		for _, id := range filter.NormalizePresetIDs(p.ExclPresets) {
-			if lbl, ok := bt.presetIDToLabel[id]; ok {
-				labels = append(labels, lbl)
-			}
+			selectedIDs[id] = true
 		}
-		bt.excludePresetChecks.Selected = labels
-		bt.excludePresetChecks.Refresh()
+		for id, chk := range bt.presetChecks {
+			chk.SetChecked(selectedIDs[id])
+		}
 		bt.excludeCustomEntry.SetText(p.ExclCustom)
 	}
 
-	profileSelect.OnChanged = func(name string) {
+	bt.profileSelect.OnChanged = func(name string) {
 		if name == "" {
 			return
 		}
@@ -234,7 +269,7 @@ func buildBackupTab(
 					Name:          name,
 					Src:           bt.sourceEntry.Text,
 					Dst:           dst,
-					Workers:       int(bt.workersSlider.Value),
+					Workers:       getWorkers(),
 					Docs:          bt.includeDocsCheck.Checked,
 					VerifyFiles:   bt.verifyCheck.Checked,
 					OpenInBrowser: openInBrowserCheck.Checked,
@@ -243,14 +278,12 @@ func buildBackupTab(
 					ExclCustom:    bt.excludeCustomEntry.Text,
 				})
 				logAppend(t.ProfileSaved)
-				profileSelect.Options = profStore.Names()
-				profileSelect.SetSelected(name)
-				profileSelect.Refresh()
+				bt.RefreshProfiles(profStore, name)
 			}, w).Show()
 	})
 
 	deleteProfileBtn := widget.NewButtonWithIcon(t.ProfileDelete, theme.DeleteIcon(), func() {
-		name := profileSelect.Selected
+		name := bt.profileSelect.Selected
 		if name == "" {
 			return
 		}
@@ -262,124 +295,79 @@ func buildBackupTab(
 					return
 				}
 				_ = profStore.Delete(name)
-				profileSelect.Options = profStore.Names()
-				profileSelect.ClearSelected()
-				profileSelect.Refresh()
+				bt.RefreshProfiles(profStore, "")
 				logAppend(fmt.Sprintf(t.ProfileDeleted, name))
 			}, w,
 		).Show()
 	})
+	deleteProfileBtn.Importance = widget.DangerImportance
 
-	exportProfilesBtn := widget.NewButtonWithIcon(t.ProfileExport, theme.UploadIcon(), func() {
-		dlg := dialog.NewFileSave(func(uc fyne.URIWriteCloser, err error) {
-			if err != nil || uc == nil {
-				return
-			}
-			defer uc.Close()
-			b, mErr := profStore.ExportJSON()
-			if mErr != nil {
-				logAppend(fmt.Sprintf(t.ProfileImportErr, mErr.Error()))
-				return
-			}
-			if _, wErr := uc.Write(b); wErr != nil {
-				logAppend(fmt.Sprintf(t.ProfileImportErr, wErr.Error()))
-				return
-			}
-			logAppend(fmt.Sprintf(t.ProfileExportDone, uc.URI().Name()))
-		}, w)
-		dlg.SetFileName("profiles.json")
-		dlg.Show()
-	})
-
-	importProfilesBtn := widget.NewButtonWithIcon(t.ProfileImport, theme.DownloadIcon(), func() {
-		dialog.ShowFileOpen(func(uc fyne.URIReadCloser, err error) {
-			if err != nil || uc == nil {
-				return
-			}
-			defer uc.Close()
-			data, rErr := io.ReadAll(uc)
-			if rErr != nil {
-				logAppend(fmt.Sprintf(t.ProfileImportErr, rErr.Error()))
-				return
-			}
-			count, iErr := profStore.ImportJSON(data)
-			if iErr != nil {
-				logAppend(fmt.Sprintf(t.ProfileImportErr, iErr.Error()))
-				return
-			}
-			profileSelect.Options = profStore.Names()
-			profileSelect.Refresh()
-			logAppend(fmt.Sprintf(t.ProfileImportDone, count))
-		}, w)
-	})
+	profileRow := container.NewBorder(
+		nil, nil,
+		widget.NewLabelWithStyle(t.ProfileLabel, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		container.NewHBox(saveProfileBtn, deleteProfileBtn),
+		bt.profileSelect,
+	)
 
 	configCard := widget.NewCard(t.Configuration, "", container.NewVBox(
+		profileRow,
+		widget.NewSeparator(),
 		widget.NewLabelWithStyle(t.SourcePath, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		container.NewBorder(nil, nil, nil, sourceSelect, bt.sourceEntry),
+		bt.sourceEntry,
+		container.NewBorder(nil, nil, nil, container.NewHBox(addSourceBtn, deviceFoldersBtn), sourceSelect),
 		widget.NewLabelWithStyle(t.DestPath, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		destRow,
 		widget.NewSeparator(),
 		widget.NewLabelWithStyle(t.FileTypes, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		bt.includeDocsCheck,
-		bt.verifyCheck,
-		bt.killADBCheck,
+		container.NewGridWithColumns(2, bt.includeDocsCheck, bt.verifyCheck),
 		widget.NewLabelWithStyle(t.DateFilterLabel, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		bt.dateFilterEntry,
 		widget.NewSeparator(),
-		widget.NewLabelWithStyle(t.ExcludeLabel, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewLabelWithStyle(t.ExcludePresets, fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
-		bt.excludePresetChecks,
-		widget.NewLabelWithStyle(t.ExcludeCustom, fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
-		bt.excludeCustomEntry,
-		widget.NewSeparator(),
-		container.NewHBox(
-			widget.NewLabelWithStyle(t.WorkersLabel, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			bt.workersLabel,
-		),
-		bt.workersSlider,
-		widget.NewSeparator(),
-		widget.NewLabelWithStyle(t.Language, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		langSelect,
-		widget.NewSeparator(),
-		container.NewHBox(
-			widget.NewLabelWithStyle(t.ProfileLabel, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			profileSelect,
-			saveProfileBtn,
-			deleteProfileBtn,
-			exportProfilesBtn,
-			importProfilesBtn,
-		),
+		exclAccordion,
 	))
 
+	// Pinned Actions & Stats bar at the bottom of the Backup tab
 	bt.scanBtn = widget.NewButtonWithIcon(t.ScanFiles, theme.SearchIcon(), onScan)
 	bt.previewBtn = widget.NewButtonWithIcon(t.DryRun, theme.VisibilityIcon(), onPreview)
 	bt.backupBtn = widget.NewButtonWithIcon(t.StartBackup, theme.DownloadIcon(), onBackup)
+	bt.backupBtn.Importance = widget.HighImportance
 
-	bt.statsNewLabel = widget.NewLabel("")
-	bt.statsSkipLabel = widget.NewLabel("")
-	bt.statsMBLabel = widget.NewLabel("")
-	statsBox := container.NewHBox(bt.statsNewLabel, bt.statsSkipLabel, bt.statsMBLabel)
+	bt.statsNewText = canvas.NewText("", color.RGBA{0xA6, 0xE3, 0xA1, 0xFF})
+	bt.statsNewText.TextStyle = fyne.TextStyle{Bold: true}
+	bt.statsSkipText = canvas.NewText("", color.RGBA{0x93, 0x99, 0xB2, 0xFF})
+	bt.statsMBText = canvas.NewText("", color.RGBA{0x89, 0xB4, 0xFA, 0xFF})
+	bt.statsMBText.TextStyle = fyne.TextStyle{Bold: true}
+	statsBox := container.NewHBox(bt.statsNewText, widget.NewLabel(" "), bt.statsSkipText, widget.NewLabel(" "), bt.statsMBText)
 
 	bt.postOpOpenFolderBtn = widget.NewButtonWithIcon(t.OpenFolder, theme.FolderOpenIcon(), onOpenFolder)
 	bt.postOpOpenGallBtn = widget.NewButtonWithIcon(t.OpenGallery, theme.MediaPhotoIcon(), onOpenGallery)
 	bt.postOpRow = container.NewHBox(bt.postOpOpenFolderBtn, bt.postOpOpenGallBtn)
 	bt.postOpRow.Hide()
 
-	actionsCard := widget.NewCard(t.Actions, "", container.NewVBox(
+	actionsCard := widget.NewCard("", "", container.NewVBox(
 		container.NewGridWithColumns(3, bt.scanBtn, bt.previewBtn, bt.backupBtn),
-		statsBox,
-		bt.postOpRow,
+		container.NewBorder(nil, nil, statsBox, bt.postOpRow),
 	))
 
-	bt.content = container.NewVScroll(container.NewVBox(configCard, actionsCard))
+	bt.content = container.NewBorder(nil, actionsCard, nil, nil, container.NewVScroll(configCard))
 	return bt
+}
+
+func (bt *backupTabWidgets) RefreshProfiles(profStore *profiles.Store, selectName string) {
+	bt.profileSelect.Options = profStore.Names()
+	if selectName != "" {
+		bt.profileSelect.SetSelected(selectName)
+	} else {
+		bt.profileSelect.ClearSelected()
+	}
+	bt.profileSelect.Refresh()
 }
 
 func (bt *backupTabWidgets) selectedPresetIDs() []string {
 	var ids []string
-	for _, lbl := range bt.excludePresetChecks.Selected {
-		if id, ok := bt.presetLabelToID[lbl]; ok {
-			ids = append(ids, id)
+	for _, p := range filter.ExcludePresets {
+		if chk, ok := bt.presetChecks[p.ID]; ok && chk.Checked {
+			ids = append(ids, p.ID)
 		}
 	}
 	return ids

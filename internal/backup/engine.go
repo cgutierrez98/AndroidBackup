@@ -56,8 +56,9 @@ type BackupOptions struct {
 
 // ProgressUpdate reports live progress during backup or restore.
 type ProgressUpdate struct {
-	Processed int
-	Total     int
+	Processed   int
+	Total       int
+	CurrentFile string
 }
 
 // SpeedUpdate reports live transfer throughput and ETA.
@@ -107,9 +108,9 @@ func (h Hooks) log(msg string) {
 	}
 }
 
-func (h Hooks) progress(processed, total int) {
+func (h Hooks) progress(processed, total int, currentFile string) {
 	if h.Progress != nil {
-		h.Progress(ProgressUpdate{Processed: processed, Total: total})
+		h.Progress(ProgressUpdate{Processed: processed, Total: total, CurrentFile: currentFile})
 	}
 }
 
@@ -422,7 +423,7 @@ func (e *Engine) RunBackup(ctx context.Context, files []device.File, opts Backup
 			}
 		}
 		processed++
-		hooks.progress(processed, totalCount)
+		hooks.progress(processed, totalCount, path.Base(filepath.ToSlash(res.Job.SourcePath)))
 	}
 
 	close(tickerDone)
@@ -523,7 +524,7 @@ func (e *Engine) RunRestore(ctx context.Context, opts RestoreOptions, hooks Hook
 			summary.Succeeded++
 		}
 		processed := summary.Succeeded + summary.Failures
-		hooks.progress(processed, total)
+		hooks.progress(processed, total, filepath.Base(res.Job.LocalPath))
 		if processed-lastLogged >= logInterval || processed == total {
 			hooks.log(fmt.Sprintf("Progress: %d/%d", processed, total))
 			lastLogged = processed

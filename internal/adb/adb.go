@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -47,6 +48,87 @@ type Device struct {
 	Serial string
 	State  string
 	Model  string
+}
+
+// DeviceInfo holds live telemetry queried from an authorized Android device.
+type DeviceInfo struct {
+	AndroidVersion string
+	BatteryLevel   int // -1 when unknown
+	StorageSummary string
+}
+
+// DeviceInfoContext queries Android version, battery level, and /sdcard storage usage.
+func (c *Client) DeviceInfoContext(ctx context.Context) DeviceInfo {
+	info := DeviceInfo{BatteryLevel: -1}
+
+	if out, err := c.RunCommandContext(ctx, "shell", "getprop ro.build.version.release"); err == nil {
+		info.AndroidVersion = strings.TrimSpace(out)
+	}
+	if out, err := c.RunCommandContext(ctx, "shell", "dumpsys battery"); err == nil {
+		info.BatteryLevel = parseBatteryLevel(out)
+	}
+	if out, err := c.RunCommandContext(ctx, "shell", "df -h /sdcard"); err == nil {
+		info.StorageSummary = parseDfOutput(out)
+	}
+	return info
+}
+
+// ListDirsContext returns immediate subdirectories of root on the Android device.
+func (c *Client) ListDirsContext(ctx context.Context, root string) ([]string, error) {
+	root = strings.TrimRight(strings.TrimSpace(root), "/")
+	if root == "" {
+		root = "/sdcard"
+	}
+	out, err := c.RunCommandContext(ctx, "shell", "ls -1p "+ShellQuote(root))
+	if err != nil && out == "" {
+		return nil, err
+	}
+	return parseDirList(out, root), nil
+}
+
+func parseBatteryLevel(out string) int {
+	for _, line := range strings.Split(out, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(trimmed), "level:") {
+			val := strings.TrimSpace(strings.SplitN(trimmed, ":", 2)[1])
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 100 {
+				return n
+			}
+		}
+	}
+	return -1
+}
+
+func parseDfOutput(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 2 {
+		return ""
+	}
+	for i := len(lines) - 1; i >= 1; i-- {
+		fields := strings.Fields(lines[i])
+		if len(fields) >= 5 {
+			size, used, avail, pct := fields[1], fields[2], fields[3], fields[4]
+			return fmt.Sprintf("%s / %s (%s free, %s)", used, size, avail, pct)
+		}
+	}
+	return ""
+}
+
+func parseDirList(out, root string) []string {
+	var dirs []string
+	for _, line := range strings.Split(out, "\n") {
+		name := strings.TrimSpace(line)
+		if !strings.HasSuffix(name, "/") {
+			continue
+		}
+		name = strings.TrimSuffix(name, "/")
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		dirs = append(dirs, root+"/"+name)
+	}
+	sort.Strings(dirs)
+	return dirs
 }
 
 // runRaw executes an adb command without prepending -s <serial>.

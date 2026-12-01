@@ -50,6 +50,7 @@ type MediaItem struct {
 	ThumbRelPath    string
 	Name            string
 	Date            string
+	YearMonth       string
 	IsVideo         bool
 }
 
@@ -147,9 +148,10 @@ func (g *Generator) GenerateContext(ctx context.Context, rootPath string, progre
 				thumbName := "thumb_" + flatName
 				thumbPath := filepath.Join(thumbDir, thumbName)
 
-				var itemDate string
+				var itemDate, itemYM string
 				if info, statErr := os.Stat(srcPath); statErr == nil {
 					itemDate = info.ModTime().Format("2006-01-02")
+					itemYM = info.ModTime().Format("2006-01")
 				}
 
 				if _, statErr := os.Stat(thumbPath); os.IsNotExist(statErr) {
@@ -177,6 +179,7 @@ func (g *Generator) GenerateContext(ctx context.Context, rootPath string, progre
 					ThumbRelPath:    encodeRelURL(filepath.Join("thumbnails", thumbName)),
 					Name:            name,
 					Date:            itemDate,
+					YearMonth:       itemYM,
 					IsVideo:         isVideo,
 				}
 				valid[j.index] = true
@@ -273,23 +276,48 @@ const htmlTemplate = `<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Android Backup Gallery</title>
     <style>
-        body { font-family: sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; }
-        .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; }
-        .item { background: #313244; padding: 10px; border-radius: 8px; text-align: center; }
-        .item img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 4px; display: block; margin-bottom: 5px; }
-        .item a { color: #89b4fa; text-decoration: none; font-size: 0.9em; word-break: break-all; }
+        :root { color-scheme: dark; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; }
+        .toolbar { position: sticky; top: 0; z-index: 10; background: #181825ee; backdrop-filter: blur(8px); padding: 12px 16px; border-radius: 10px; margin-bottom: 18px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border: 1px solid #313244; }
+        .toolbar h1 { margin: 0 auto 0 0; font-size: 1.2rem; }
+        .toolbar input, .toolbar select { background: #11111b; color: #cdd6f4; border: 1px solid #45475a; border-radius: 6px; padding: 7px 10px; font-size: 0.9rem; }
+        .toolbar input:focus, .toolbar select:focus { outline: 2px solid #89b4fa; border-color: transparent; }
+        .count { color: #a6adc8; font-size: 0.85rem; }
+        .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+        .item { background: #313244; padding: 10px; border-radius: 8px; text-align: center; transition: transform 0.12s ease; }
+        .item:hover { transform: translateY(-2px); }
+        .item.hidden { display: none; }
+        .item img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 5px; display: block; margin-bottom: 6px; cursor: pointer; }
+        .item a { color: #89b4fa; text-decoration: none; font-size: 0.88em; word-break: break-all; }
         .date { display: block; color: #a6adc8; font-size: 0.75em; margin-top: 3px; }
-        .video-badge { display: inline-block; margin-top: 4px; background: #fab387; color: #1e1e2e; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 0.75em; }
+        .video-badge { display: inline-block; margin-top: 4px; background: #fab387; color: #11111b; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 0.72em; }
+        .lightbox { position: fixed; inset: 0; background: rgba(17,17,27,0.94); display: none; align-items: center; justify-content: center; flex-direction: column; z-index: 100; padding: 20px; }
+        .lightbox.open { display: flex; }
+        .lightbox-media { max-width: 90vw; max-height: 78vh; border-radius: 6px; box-shadow: 0 12px 40px rgba(0,0,0,0.6); }
+        .lightbox-bar { margin-top: 12px; display: flex; align-items: center; gap: 14px; color: #cdd6f4; }
+        .lightbox-btn { background: #313244; color: #fff; border: 1px solid #45475a; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-size: 0.95rem; }
+        .lightbox-btn:hover { background: #45475a; }
+        .lightbox-close { position: absolute; top: 16px; right: 20px; }
     </style>
 </head>
 <body>
-    <h1>Backup Gallery <span>({{.Count}} items)</span></h1>
-    <p>Generated on {{.Date}}</p>
-    <div class="gallery">
+    <div class="toolbar">
+        <h1>Backup Gallery <span class="count" id="visibleCount">({{.Count}} items)</span></h1>
+        <input type="search" id="searchInput" placeholder="Search filename…">
+        <select id="ymSelect"><option value="">All dates</option></select>
+        <select id="typeSelect">
+            <option value="">All media</option>
+            <option value="photo">Photos</option>
+            <option value="video">Videos</option>
+        </select>
+    </div>
+    <p class="count">Generated on {{.Date}}</p>
+    <div class="gallery" id="galleryGrid">
         {{range .Items}}
-        <div class="item">
+        <div class="item" data-name="{{.Name}}" data-date="{{.Date}}" data-ym="{{.YearMonth}}" data-type="{{if .IsVideo}}video{{else}}photo{{end}}" data-src="{{.OriginalRelPath}}">
             <a href="{{.OriginalRelPath}}" target="_blank">
                 <img src="{{.ThumbRelPath}}" alt="{{.Name}}" loading="lazy">
                 {{.Name}}
@@ -299,6 +327,127 @@ const htmlTemplate = `<!DOCTYPE html>
         </div>
         {{end}}
     </div>
+
+    <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+        <button class="lightbox-btn lightbox-close" id="lbClose" aria-label="Close">✕</button>
+        <div id="lbStage"></div>
+        <div class="lightbox-bar">
+            <button class="lightbox-btn" id="lbPrev">← Prev</button>
+            <span id="lbCaption"></span>
+            <a class="lightbox-btn" id="lbOpen" target="_blank">Open file</a>
+            <button class="lightbox-btn" id="lbNext">Next →</button>
+        </div>
+    </div>
+
+    <script>
+    (function () {
+        var items = Array.prototype.slice.call(document.querySelectorAll('#galleryGrid .item'));
+        var searchInput = document.getElementById('searchInput');
+        var ymSelect = document.getElementById('ymSelect');
+        var typeSelect = document.getElementById('typeSelect');
+        var visibleCount = document.getElementById('visibleCount');
+
+        // Populate Year-Month filter
+        var yms = {};
+        items.forEach(function (el) {
+            if (el.dataset.ym) yms[el.dataset.ym] = true;
+        });
+        Object.keys(yms).sort().reverse().forEach(function (ym) {
+            var opt = document.createElement('option');
+            opt.value = ym;
+            opt.textContent = ym;
+            ymSelect.appendChild(opt);
+        });
+
+        function visibleItems() {
+            return items.filter(function (el) { return !el.classList.contains('hidden'); });
+        }
+
+        function applyFilters() {
+            var q = searchInput.value.trim().toLowerCase();
+            var ym = ymSelect.value;
+            var tp = typeSelect.value;
+            var shown = 0;
+            items.forEach(function (el) {
+                var okName = !q || el.dataset.name.toLowerCase().indexOf(q) !== -1;
+                var okYM = !ym || el.dataset.ym === ym;
+                var okType = !tp || el.dataset.type === tp;
+                if (okName && okYM && okType) {
+                    el.classList.remove('hidden');
+                    shown++;
+                } else {
+                    el.classList.add('hidden');
+                }
+            });
+            visibleCount.textContent = '(' + shown + ' / ' + items.length + ' items)';
+        }
+
+        searchInput.addEventListener('input', applyFilters);
+        ymSelect.addEventListener('change', applyFilters);
+        typeSelect.addEventListener('change', applyFilters);
+
+        // Lightbox modal
+        var lb = document.getElementById('lightbox');
+        var lbStage = document.getElementById('lbStage');
+        var lbCaption = document.getElementById('lbCaption');
+        var lbOpen = document.getElementById('lbOpen');
+        var curIdx = -1;
+
+        function closeLB() {
+            lb.classList.remove('open');
+            lbStage.innerHTML = '';
+            curIdx = -1;
+        }
+
+        function showAt(idx) {
+            var vis = visibleItems();
+            if (vis.length === 0) return;
+            if (idx < 0) idx = vis.length - 1;
+            if (idx >= vis.length) idx = 0;
+            curIdx = idx;
+            var el = vis[curIdx];
+            lbStage.innerHTML = '';
+            if (el.dataset.type === 'video') {
+                var v = document.createElement('video');
+                v.src = el.dataset.src;
+                v.controls = true;
+                v.autoplay = true;
+                v.className = 'lightbox-media';
+                lbStage.appendChild(v);
+            } else {
+                var img = document.createElement('img');
+                img.src = el.dataset.src;
+                img.alt = el.dataset.name;
+                img.className = 'lightbox-media';
+                lbStage.appendChild(img);
+            }
+            lbCaption.textContent = el.dataset.name + (el.dataset.date ? ' (' + el.dataset.date + ')' : '');
+            lbOpen.href = el.dataset.src;
+            lb.classList.add('open');
+        }
+
+        items.forEach(function (el) {
+            var link = el.querySelector('a');
+            link.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                var vis = visibleItems();
+                var idx = vis.indexOf(el);
+                showAt(idx >= 0 ? idx : 0);
+            });
+        });
+
+        document.getElementById('lbClose').addEventListener('click', closeLB);
+        document.getElementById('lbPrev').addEventListener('click', function () { showAt(curIdx - 1); });
+        document.getElementById('lbNext').addEventListener('click', function () { showAt(curIdx + 1); });
+        lb.addEventListener('click', function (ev) { if (ev.target === lb) closeLB(); });
+        document.addEventListener('keydown', function (ev) {
+            if (!lb.classList.contains('open')) return;
+            if (ev.key === 'Escape') closeLB();
+            else if (ev.key === 'ArrowLeft') showAt(curIdx - 1);
+            else if (ev.key === 'ArrowRight') showAt(curIdx + 1);
+        });
+    })();
+    </script>
 </body>
 </html>
 `

@@ -78,3 +78,25 @@ func TestParseHashToken(t *testing.T) {
 		t.Errorf("expected empty on invalid hash, got %q", got)
 	}
 }
+
+func TestParseDeviceTelemetryAndDirs(t *testing.T) {
+	batt := "Current Battery Service state:\n  AC powered: false\n  level: 84\n  scale: 100\n"
+	if got := parseBatteryLevel(batt); got != 84 {
+		t.Errorf("parseBatteryLevel = %d, want 84", got)
+	}
+	if got := parseBatteryLevel("nothing here"); got != -1 {
+		t.Errorf("parseBatteryLevel empty = %d, want -1", got)
+	}
+
+	df := "Filesystem      Size  Used Avail Use% Mounted on\n/dev/fuse       109G   42G   67G  39% /storage/emulated\n"
+	wantDf := "42G / 109G (67G free, 39%)"
+	if got := parseDfOutput(df); got != wantDf {
+		t.Errorf("parseDfOutput = %q, want %q", got, wantDf)
+	}
+
+	ls := "DCIM/\nDownload/\nWhatsApp/\nnotes.txt\n"
+	dirs := parseDirList(ls, "/sdcard")
+	if len(dirs) != 3 || dirs[0] != "/sdcard/DCIM" || dirs[2] != "/sdcard/WhatsApp" {
+		t.Errorf("parseDirList = %v", dirs)
+	}
+}

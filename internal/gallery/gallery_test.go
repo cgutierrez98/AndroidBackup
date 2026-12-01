@@ -74,4 +74,9 @@ func TestGenerateGallery(t *testing.T) {
 	if !strings.Contains(html, "2024/05/sample%20%231.jpg") {
 		t.Errorf("expected URL-escaped forward-slash href in index.html, got:\n%s", html)
 	}
+	for _, marker := range []string{`id="searchInput"`, `id="ymSelect"`, `id="typeSelect"`, `id="lightbox"`} {
+		if !strings.Contains(html, marker) {
+			t.Errorf("expected %s in generated gallery HTML", marker)
+		}
+	}
 }

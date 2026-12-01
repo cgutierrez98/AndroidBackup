@@ -32,6 +32,7 @@ func buildGalleryTab(
 	openInBrowserCheck.SetChecked(a.Preferences().BoolWithFallback("openInBrowser", false))
 
 	galleryBtn := widget.NewButtonWithIcon(t.GenerateGallery, theme.MediaPhotoIcon(), onGenerate)
+	galleryBtn.Importance = widget.HighImportance
 
 	card := widget.NewCard(t.GenerateGallery, "", container.NewVBox(
 		widget.NewLabelWithStyle(t.DestPath, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),

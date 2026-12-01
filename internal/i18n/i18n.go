@@ -100,9 +100,31 @@ type Strings struct {
 	Resuming    string
 
 	// Tabs
-	TabBackup  string
-	TabGallery string
-	TabRestore string
+	TabBackup   string
+	TabGallery  string
+	TabRestore  string
+	TabSettings string
+
+	// Enhanced UI controls
+	AdvancedOptions     string
+	AddFolder           string
+	BrowseDevice        string
+	SelectDeviceFolders string
+	NoDeviceFolders     string
+	Apply               string
+	ClearLog            string
+	LogFilterAll        string
+	LogFilterErrors     string
+	DryRunSearch        string
+	ColFile             string
+	ColSize             string
+	ColPath             string
+	ManifestReady       string
+	ManifestMissing     string
+	DeviceAndroid       string
+	DeviceBattery       string
+	DeviceStorage       string
+	CurrentFilePrefix   string
 
 	// Status bar
 	StatusReady   string
@@ -280,9 +302,30 @@ var translations = map[Language]Strings{
 		ResumeNo:    "Start Fresh",
 		Resuming:    "Resuming previous backup...",
 
-		TabBackup:  "Backup",
-		TabGallery: "Gallery",
-		TabRestore: "Restore",
+		TabBackup:   "Backup",
+		TabGallery:  "Gallery",
+		TabRestore:  "Restore",
+		TabSettings: "Settings",
+
+		AdvancedOptions:     "Advanced Options",
+		AddFolder:           "Add",
+		BrowseDevice:        "Device Folders…",
+		SelectDeviceFolders: "Select folders on device",
+		NoDeviceFolders:     "No subfolders found on device.",
+		Apply:               "Apply",
+		ClearLog:            "Clear",
+		LogFilterAll:        "All",
+		LogFilterErrors:     "Errors & Warnings",
+		DryRunSearch:        "Filter files…",
+		ColFile:             "File",
+		ColSize:             "Size",
+		ColPath:             "Path",
+		ManifestReady:       "Manifest detected: %d files (%.1f MB) ready to restore to original paths.",
+		ManifestMissing:     "No manifest.json found in this folder. Restore will copy everything to /sdcard/Restored.",
+		DeviceAndroid:       "Android %s",
+		DeviceBattery:       "Battery: %d%%",
+		DeviceStorage:       "Storage: %s",
+		CurrentFilePrefix:   "Current: %s",
 
 		StatusReady:   "Ready",
 		StatusWorkers: "Workers: %d",
@@ -436,9 +479,30 @@ var translations = map[Language]Strings{
 		ResumeNo:    "Empezar de Nuevo",
 		Resuming:    "Reanudando backup anterior...",
 
-		TabBackup:  "Backup",
-		TabGallery: "Galería",
-		TabRestore: "Restaurar",
+		TabBackup:   "Backup",
+		TabGallery:  "Galería",
+		TabRestore:  "Restaurar",
+		TabSettings: "Ajustes",
+
+		AdvancedOptions:     "Opciones Avanzadas",
+		AddFolder:           "Añadir",
+		BrowseDevice:        "Carpetas del móvil…",
+		SelectDeviceFolders: "Seleccionar carpetas del móvil",
+		NoDeviceFolders:     "No se encontraron subcarpetas en el dispositivo.",
+		Apply:               "Aplicar",
+		ClearLog:            "Limpiar",
+		LogFilterAll:        "Todos",
+		LogFilterErrors:     "Errores y avisos",
+		DryRunSearch:        "Filtrar archivos…",
+		ColFile:             "Archivo",
+		ColSize:             "Tamaño",
+		ColPath:             "Ruta",
+		ManifestReady:       "Manifiesto detectado: %d archivos (%.1f MB) listos para restaurar a su ruta original.",
+		ManifestMissing:     "No se encontró manifest.json en esta carpeta. Se restaurará todo en /sdcard/Restored.",
+		DeviceAndroid:       "Android %s",
+		DeviceBattery:       "Batería: %d%%",
+		DeviceStorage:       "Almacenamiento: %s",
+		CurrentFilePrefix:   "Actual: %s",
 
 		StatusReady:   "Listo",
 		StatusWorkers: "Workers: %d",
