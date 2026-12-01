@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-vet:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Install Linux Fyne dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run unit tests with race detector
+        env:
+          CGO_ENABLED: 1
+        run: >
+          go test -v -race
+          ./internal/platform/...
+          ./internal/adb/...
+          ./internal/device/...
+          ./internal/filter/...
+          ./internal/sorter/...
+          ./internal/dedup/...
+          ./internal/manifest/...
+          ./internal/backup/...
+          ./internal/gallery/...
+          ./internal/profiles/...
+          ./internal/i18n/...
+
+      - name: Build binary
+        env:
+          CGO_ENABLED: 1
+        run: go build ./cmd/android-safe-local
